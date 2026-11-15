@@ -1,0 +1,29 @@
+# BigQuery connection. No secrets in this file: the service-account key lives outside the repo
+# (path in $DBT_BQ_KEYFILE), and the project ID comes from $GCP_PROJECT_ID.
+learn_dbt_bq:
+  target: sa                # default: service account. Use --target dev for your own Google login
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth                                  # use your gcloud login
+      project: "{{ env_var('GCP_PROJECT_ID') }}"     # e.g. export GCP_PROJECT_ID=my-project
+      dataset: learn_dbt                             # BigQuery "schema" dbt builds into
+      location: "{{ env_var('BQ_LOCATION', 'asia-southeast1') }}"
+      threads: 4
+      job_execution_timeout_seconds: 300
+      priority: interactive
+
+    # Same warehouse, authenticated as the dbt-learn service account via a key file.
+    # The key lives OUTSIDE the repo; only its path is read from an env var.
+    #   export DBT_BQ_KEYFILE=/Users/akmalshapii/Documents/key/learn-dbt-sa.json
+    #   dbt build --target sa
+    sa:
+      type: bigquery
+      method: service-account
+      keyfile: "{{ env_var('DBT_BQ_KEYFILE') }}"
+      project: "{{ env_var('GCP_PROJECT_ID') }}"
+      dataset: learn_dbt
+      location: "{{ env_var('BQ_LOCATION', 'asia-southeast1') }}"
+      threads: 4
+      job_execution_timeout_seconds: 300
+      priority: interactive

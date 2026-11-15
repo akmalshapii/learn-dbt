@@ -229,3 +229,10 @@ logs/
 
 # Claude Code local project context
 .claude/
+
+# Safety net: never commit GCP credentials / service-account keys
+*-sa.json
+*keyfile*.json
+credentials*.json
+service-account*.json
+.env

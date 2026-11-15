@@ -1,0 +1,8 @@
+version: 2
+
+models:
+  - name: customers
+    description: One row per customer with order history and lifetime value.
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
