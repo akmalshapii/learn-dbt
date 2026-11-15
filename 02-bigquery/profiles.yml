@@ -15,7 +15,7 @@ learn_dbt_bq:
 
     # Same warehouse, authenticated as the dbt-learn service account via a key file.
     # The key lives OUTSIDE the repo; only its path is read from an env var.
-    #   export DBT_BQ_KEYFILE=/Users/akmalshapii/Documents/key/learn-dbt-sa.json
+    #   export DBT_BQ_KEYFILE=~/Documents/key/learn-dbt-sa.json
     #   dbt build --target sa
     sa:
       type: bigquery
