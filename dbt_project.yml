@@ -1,0 +1,19 @@
+name: learn_dbt
+version: "1.0.0"
+profile: learn_dbt
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+analysis-paths: ["analyses"]
+snapshot-paths: ["snapshots"]
+
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  learn_dbt:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

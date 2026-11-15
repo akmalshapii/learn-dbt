@@ -1,0 +1,9 @@
+# dbt reads this file because it sits in the project directory.
+# Each "output" is a target; switch with `dbt build --target <name>`.
+learn_dbt:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: learn_dbt.duckdb   # local database file, created on first run
+      threads: 4
