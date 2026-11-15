@@ -19,9 +19,14 @@ source .venv/bin/activate
 ```bash
 cd 01-duckdb && dbt build
 
-# BigQuery: log in once, then point dbt at your GCP project
-gcloud auth application-default login
+# BigQuery: service-account key kept OUTSIDE the repo (see 02-bigquery/README.md)
 export GCP_PROJECT_ID=<your-project-id>
+export DBT_BQ_KEYFILE=~/Documents/key/learn-dbt-sa.json
 cd 02-bigquery && dbt debug && dbt build
 ```
 Each folder is its own dbt project with its own `dbt_project.yml` and `profiles.yml`, so always run dbt from inside the folder.
+
+## Documentation
+- [`01-duckdb/README.md`](01-duckdb/README.md): core dbt concepts (models, `ref()`, the DAG, materializations, tests, commands), learned on DuckDB. **Start here.**
+- [`02-bigquery/README.md`](02-bigquery/README.md): what changes on BigQuery (service-account login, naming, region, sandbox limits, cost).
+- `docs/lineage.html` in each folder: an interactive lineage graph to open in a browser.

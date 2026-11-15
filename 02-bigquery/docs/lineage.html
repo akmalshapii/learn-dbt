@@ -1,0 +1,504 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>learn-dbt BigQuery Lineage</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; the DAG is the hero, a detail panel sits beside it on wide screens and below it on phones. */
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --fg: #18202c;
+  --muted: #586374;
+  --line: #d6dce5;
+  --seed: #5d7186;
+  --stg: #2a66cc;
+  --mart: #b8650f;
+  --ok: #23804f;
+  --code-bg: #eef1f6;
+  --font-display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e131a; --surface: #161d27; --fg: #e3e8ef; --muted: #96a2b3; --line: #2a3442;
+    --seed: #93a6bb; --stg: #6d9ff3; --mart: #e69a48; --ok: #4fc186; --code-bg: #111821;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e131a; --surface: #161d27; --fg: #e3e8ef; --muted: #96a2b3; --line: #2a3442;
+  --seed: #93a6bb; --stg: #6d9ff3; --mart: #e69a48; --ok: #4fc186; --code-bg: #111821;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 15px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 32px 64px;
+}
+.wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 48px; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: clamp(30px, 5vw, 44px); letter-spacing: -0.01em; }
+h2 { font-size: 24px; }
+h3 { font-size: 17px; }
+p { margin: 0; }
+code, pre { font-family: var(--font-mono); font-size: 13px; }
+:not(pre) > code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+.eyebrow { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.lede { color: var(--muted); max-width: 64ch; font-size: 16px; }
+header { display: grid; gap: 12px; }
+section { display: grid; gap: 16px; min-width: 0; }
+section > p { max-width: 68ch; }
+
+/* DAG + panel */
+.explorer { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 860px) { .explorer { grid-template-columns: minmax(0, 1fr); } }
+.dag-card, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.dag-card { display: grid; gap: 0; }
+.dag-toolbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.btn {
+  font: 500 13px var(--font-body); color: var(--surface); background: var(--fg);
+  border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer;
+}
+.btn:hover { opacity: 0.88; }
+.btn:focus-visible, .node:focus-visible, .tab:focus-visible { outline: 2px solid var(--stg); outline-offset: 2px; }
+.btn[disabled] { opacity: 0.5; cursor: default; }
+.dag-scroll { overflow-x: auto; padding: 8px 4px 4px; }
+.dag-scroll svg { display: block; width: 100%; min-width: 620px; height: auto; }
+.status { padding: 10px 16px 14px; font-size: 13px; color: var(--muted); font-family: var(--font-mono); min-height: 44px; border-top: 1px solid var(--line); }
+
+.edge { fill: none; stroke: var(--line); stroke-width: 2; transition: stroke 0.2s, opacity 0.2s; }
+.edge.active { stroke: var(--fg); }
+.edge.dim { opacity: 0.35; }
+.node { cursor: pointer; }
+.node rect.box { stroke-width: 1.5; transition: stroke-width 0.15s; }
+.node .name { font: 500 14px var(--font-mono); fill: var(--fg); }
+.node .sub { font: 400 11.5px var(--font-body); fill: var(--muted); }
+.node .badge { font: 500 11px var(--font-body); }
+.node.seed rect.box { fill: color-mix(in srgb, var(--seed) 12%, var(--surface)); stroke: var(--seed); }
+.node.stg rect.box { fill: color-mix(in srgb, var(--stg) 12%, var(--surface)); stroke: var(--stg); }
+.node.mart rect.box { fill: color-mix(in srgb, var(--mart) 14%, var(--surface)); stroke: var(--mart); }
+.node.selected rect.box { stroke-width: 3; }
+.node.dim { opacity: 0.4; }
+.node.running rect.box { animation: pulse 0.6s ease-in-out infinite alternate; }
+.node .state { fill: var(--ok); font: 600 13px var(--font-body); opacity: 0; }
+.node.done .state { opacity: 1; }
+.node .tests { fill: var(--muted); }
+.node.tested .tests { fill: var(--ok); }
+@keyframes pulse { from { stroke-width: 1.5; } to { stroke-width: 4; } }
+.col-label { font: 600 11px var(--font-body); letter-spacing: 0.08em; fill: var(--muted); text-transform: uppercase; }
+
+.panel { padding: 18px; display: grid; gap: 14px; }
+.panel-head { display: grid; gap: 6px; }
+.panel-head h3 { font-family: var(--font-mono); font-weight: 500; font-size: 18px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.chip.k-seed { border-color: var(--seed); color: var(--seed); }
+.chip.k-stg { border-color: var(--stg); color: var(--stg); }
+.chip.k-mart { border-color: var(--mart); color: var(--mart); }
+.panel p { color: var(--fg); }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; font-size: 13.5px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tab { font: 500 13px var(--font-body); background: none; border: 0; padding: 6px 10px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--fg); }
+pre.code { margin: 0; background: var(--code-bg); border-radius: 8px; padding: 12px 14px; overflow-x: auto; line-height: 1.55; color: var(--fg); }
+.jinja { color: var(--mart); font-weight: 500; }
+.resolved { color: var(--stg); font-weight: 500; }
+.hint { font-size: 13px; color: var(--muted); }
+ul.tests-list { margin: 0; padding-left: 18px; font-size: 13.5px; display: grid; gap: 2px; }
+
+/* Lower sections */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.block { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: grid; gap: 10px; min-width: 0; align-content: start; }
+.block pre.code { font-size: 12.5px; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+td code { white-space: nowrap; }
+ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; max-width: 70ch; }
+.files { font-family: var(--font-mono); font-size: 13px; line-height: 1.7; }
+.files .c { color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .node.running rect.box { animation: none; stroke-width: 4; }
+  .edge, .node rect.box { transition: none; }
+}
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">learn-dbt · dbt Core 1.12 · BigQuery · asia-southeast1</div>
+    <h1>The same project, on BigQuery</h1>
+    <p class="lede">These are the same three seeds, three staging models and one mart as the DuckDB version, and the SQL files are identical. Only the connection in <code>profiles.yml</code> changed. Click any box in the graph to see its SQL, what <code>ref()</code> turns into, and which tests check it. Press <b>Play dbt build</b> to watch the order dbt runs things in.</p>
+  </header>
+
+  <section aria-label="Lineage graph">
+    <div class="explorer">
+      <div class="dag-card">
+        <div class="dag-toolbar">
+          <div class="legend">
+            <span><i class="swatch" style="background:var(--seed)"></i>seed (CSV → table)</span>
+            <span><i class="swatch" style="background:var(--stg)"></i>staging model (view)</span>
+            <span><i class="swatch" style="background:var(--mart)"></i>mart model (table)</span>
+          </div>
+          <button class="btn" id="play">Play dbt build</button>
+        </div>
+        <div class="dag-scroll">
+          <svg id="dag" viewBox="0 0 760 330" role="group" aria-label="dbt DAG: three seeds feed three staging models, which feed the customers mart"></svg>
+        </div>
+        <div class="status" id="status" aria-live="polite">Click a node to inspect it.</div>
+      </div>
+
+      <aside class="panel" id="panel" aria-live="polite"></aside>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">DuckDB vs BigQuery</div>
+    <h2>What changed, and what didn't</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th></th><th>DuckDB (01-duckdb)</th><th>BigQuery (02-bigquery)</th></tr></thead>
+        <tbody>
+          <tr><td>Model SQL and tests</td><td colspan="2">Identical files. dbt and the adapter handle the differences.</td></tr>
+          <tr><td>Where data lives</td><td>One local file, <code>learn_dbt.duckdb</code></td><td>Google's servers, region <code>asia-southeast1</code></td></tr>
+          <tr><td>Name hierarchy</td><td><code>database.schema.table</code> = <code>learn_dbt.main.x</code></td><td><code>project.dataset.table</code> = <code>PROJECT_ID.learn_dbt.x</code></td></tr>
+          <tr><td>Login</td><td>None (it's a file)</td><td>Service-account key file (<code>sa</code>) or your Google login (<code>dev</code>)</td></tr>
+          <tr><td>Full build time</td><td>About 0.5 s</td><td>About 17 s; each step is a job sent over the network</td></tr>
+          <tr><td>Cost</td><td>Free</td><td>Free tier: 1 TB of queries and 10 GB of storage per month. dbt prints bytes processed.</td></tr>
+          <tr><td>Limits</td><td>Your laptop</td><td>Sandbox: tables expire after 60 days, and no DML (<code>INSERT</code>/<code>MERGE</code>)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Build order</div>
+    <h2>What <code>dbt build</code> did, step by step</h2>
+    <p>dbt reads every <code>ref()</code>, works out the graph above, and then runs each node as soon as everything it depends on is finished. Nodes with no dependency between them run in parallel (4 threads, so up to 4 BigQuery jobs at once). A model's tests run right after the model, and if a test fails, every model downstream of it is skipped.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Wave</th><th>What runs</th><th>Why it can run now</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td><code>raw_customers</code>, <code>raw_orders</code>, <code>raw_payments</code> (seeds)</td><td>They depend on nothing. dbt uploads each CSV with a BigQuery load job.</td></tr>
+          <tr><td>2</td><td><code>stg_customers</code>, <code>stg_orders</code>, <code>stg_payments</code></td><td>Each one's seed exists now.</td></tr>
+          <tr><td>3</td><td>9 tests on the staging models</td><td>The views exist, so dbt can query them for bad rows.</td></tr>
+          <tr><td>4</td><td><code>customers</code></td><td>All three staging models passed their tests.</td></tr>
+          <tr><td>5</td><td>2 tests on <code>customers</code></td><td>The table exists. 18 of 18 nodes passed.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">The two config files</div>
+    <h2>Project and profile</h2>
+    <div class="grid2">
+      <div class="block">
+        <h3><code>dbt_project.yml</code>: what the project is</h3>
+        <p>The same as the DuckDB version except for the name, so the two projects don't collide.</p>
+<pre class="code">name: learn_dbt_bq
+profile: learn_dbt_bq     <span class="jinja"># which connection to use</span>
+models:
+  learn_dbt_bq:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table</pre>
+      </div>
+      <div class="block">
+        <h3><code>profiles.yml</code>: where it runs</h3>
+        <p>Two targets for the same warehouse. <code>sa</code> (the default) logs in as the service account with a key file kept outside the repo. <code>dev</code> logs in as you. <code>{{ env_var() }}</code> reads environment variables, so the file holds no secrets.</p>
+<pre class="code">learn_dbt_bq:
+  target: sa
+  outputs:
+    sa:
+      type: bigquery      <span class="jinja"># needs dbt-bigquery</span>
+      method: service-account
+      keyfile: <span class="jinja">"{{ env_var('DBT_BQ_KEYFILE') }}"</span>
+      project: <span class="jinja">"{{ env_var('GCP_PROJECT_ID') }}"</span>
+      dataset: learn_dbt  <span class="jinja"># = schema</span>
+      location: asia-southeast1
+    dev:
+      type: bigquery
+      method: oauth       <span class="jinja"># your gcloud login</span>
+      ...</pre>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Materialization</div>
+    <h2>View or table?</h2>
+    <p>A model is always just a SELECT. Materialization decides what dbt wraps around it when it builds the model.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Setting</th><th>dbt runs</th><th>Trade-off</th><th>Used here for</th></tr></thead>
+        <tbody>
+          <tr><td><code>view</code></td><td><code>create or replace view … as select …</code></td><td>No data stored and always current, but the query re-runs every time it's read.</td><td>staging</td></tr>
+          <tr><td><code>table</code></td><td><code>create or replace table … as select …</code></td><td>Fast to read, but only as fresh as the last <code>dbt run</code>. Rebuilding it scans its inputs, which counts toward the free 1 TB of queries per month.</td><td>marts</td></tr>
+          <tr><td><code>incremental</code></td><td>Inserts or merges only new rows</td><td>Uses <code>MERGE</code>, which the BigQuery sandbox (no billing) blocks. Practise it on DuckDB.</td><td>not yet</td></tr>
+          <tr><td><code>ephemeral</code></td><td>Nothing; inlined as a CTE</td><td>Keeps the database tidy, but you can't query it directly.</td><td>not yet</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Cheat sheet</div>
+    <h2>Commands</h2>
+    <p>Run these from <code>02-bigquery/</code> after <code>source ../.venv/bin/activate</code>, with <code>GCP_PROJECT_ID</code> and <code>DBT_BQ_KEYFILE</code> exported.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>dbt debug</code></td><td>Checks the profile, the key file and the connection to BigQuery.</td></tr>
+          <tr><td><code>dbt build</code></td><td>Seeds, models and tests together, in graph order, as the service account.</td></tr>
+          <tr><td><code>dbt build --target dev</code></td><td>The same, but logged in as your own Google account.</td></tr>
+          <tr><td><code>dbt seed</code></td><td>Loads only the CSVs.</td></tr>
+          <tr><td><code>dbt run</code></td><td>Builds only the models.</td></tr>
+          <tr><td><code>dbt test</code></td><td>Runs only the tests.</td></tr>
+          <tr><td><code>dbt build --select +customers</code></td><td>Builds <code>customers</code> plus everything upstream of it (the leading <code>+</code>).</td></tr>
+          <tr><td><code>dbt compile</code></td><td>Writes the final SQL, with Jinja filled in, to <code>target/compiled/</code>.</td></tr>
+          <tr><td><code>dbt show --select customers</code></td><td>Previews a model's rows.</td></tr>
+          <tr><td><code>dbt docs generate &amp;&amp; dbt docs serve</code></td><td>Opens a docs site with this graph, built by dbt.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Try it</div>
+    <h2>Three exercises</h2>
+    <ol class="steps">
+      <li>Run <code>dbt compile</code>, open <code>target/compiled/learn_dbt_bq/models/marts/customers.sql</code>, and compare it with the “Compiled” tab for <code>customers</code> above.</li>
+      <li>Change one order's status in <code>seeds/raw_orders.csv</code> to <code>lost</code> and run <code>dbt build</code>. The <code>accepted_values</code> test fails and <code>customers</code> is skipped. Change it back afterwards.</li>
+      <li>Open the BigQuery console and find dataset <code>learn_dbt</code>. The <code>stg_*</code> models are views and <code>customers</code> is a table. Under <b>Job history</b>, open a job to read the exact SQL dbt sent and its bytes processed.</li>
+    </ol>
+  </section>
+</div>
+
+<script>
+(function () {
+  const W = 180, H = 56;
+  const COL = { seed: 24, stg: 290, mart: 556 };
+  const N = {
+    raw_customers: { kind: "seed", x: COL.seed, y: 40 },
+    raw_orders:    { kind: "seed", x: COL.seed, y: 140 },
+    raw_payments:  { kind: "seed", x: COL.seed, y: 240 },
+    stg_customers: { kind: "stg",  x: COL.stg,  y: 40 },
+    stg_orders:    { kind: "stg",  x: COL.stg,  y: 140 },
+    stg_payments:  { kind: "stg",  x: COL.stg,  y: 240 },
+    customers:     { kind: "mart", x: COL.mart, y: 140 }
+  };
+  const EDGES = [
+    ["raw_customers", "stg_customers"], ["raw_orders", "stg_orders"], ["raw_payments", "stg_payments"],
+    ["stg_customers", "customers"], ["stg_orders", "customers"], ["stg_payments", "customers"]
+  ];
+  const KIND = {
+    seed: { label: "seed", mat: "table (CSV uploaded by a load job)" },
+    stg:  { label: "staging model", mat: "view" },
+    mart: { label: "mart model", mat: "table" }
+  };
+  const fq = n => "`PROJECT_ID`.`learn_dbt`.`" + n + "`";
+
+  const INFO = {
+    raw_customers: {
+      file: "seeds/raw_customers.csv", rows: 6,
+      about: "Made-up customer data. dbt seed loads this CSV into a table with the same name. In a real project raw data arrives through an ingestion tool and is declared as a source.",
+      code: "id,first_name,last_name\n1,Aina,Rahman\n2,Ben,Carter\n3,Chen,Wei\n4,Diana,Lopez\n5,Ethan,Brooks\n6,Farah,Iskandar",
+      tests: []
+    },
+    raw_orders: {
+      file: "seeds/raw_orders.csv", rows: 9,
+      about: "One row per order, with a status. Customer 5 has no orders, which is why the customers mart uses a left join.",
+      code: "id,customer_id,order_date,status\n1,1,2026-01-03,completed\n2,1,2026-01-15,completed\n3,2,2026-01-20,returned\n4,3,2026-02-02,completed\n5,3,2026-02-10,shipped\n6,3,2026-02-28,placed\n7,4,2026-03-05,completed\n8,6,2026-03-11,completed\n9,6,2026-03-19,shipped",
+      tests: []
+    },
+    raw_payments: {
+      file: "seeds/raw_payments.csv", rows: 10,
+      about: "Payments in cents. Order 4 was paid in two parts, so the mart has to sum payments per order before joining.",
+      code: "id,order_id,payment_method,amount_cents\n1,1,credit_card,2500\n2,2,bank_transfer,1800\n3,3,credit_card,4200\n4,4,gift_card,1000\n5,4,credit_card,1500\n6,5,credit_card,3300\n7,6,bank_transfer,2750\n8,7,credit_card,900\n9,8,gift_card,6100\n10,9,credit_card,1250",
+      tests: []
+    },
+    stg_customers: {
+      file: "models/staging/stg_customers.sql",
+      about: "Staging does light cleanup only: one model per raw table, with columns renamed to something clear. Here the generic id becomes customer_id.",
+      code: "select\n    id as customer_id,\n    first_name,\n    last_name\nfrom {{ ref('raw_customers') }}",
+      tests: ["unique(customer_id)", "not_null(customer_id)"]
+    },
+    stg_orders: {
+      file: "models/staging/stg_orders.sql",
+      about: "Renames id and casts order_date to a real date. It has the most tests: every customer_id must exist in stg_customers, and status must be one of four known values.",
+      code: "select\n    id as order_id,\n    customer_id,\n    cast(order_date as date) as order_date,\n    status\nfrom {{ ref('raw_orders') }}",
+      tests: ["unique(order_id)", "not_null(order_id)", "not_null(customer_id)", "relationships(customer_id → stg_customers.customer_id)", "accepted_values(status in placed, shipped, completed, returned)"]
+    },
+    stg_payments: {
+      file: "models/staging/stg_payments.sql",
+      about: "Converts cents to dollars once, here, so no model downstream has to remember to. In BigQuery, dividing by 100.0 produces a FLOAT64 column.",
+      code: "select\n    id as payment_id,\n    order_id,\n    payment_method,\n    amount_cents / 100.0 as amount\nfrom {{ ref('raw_payments') }}",
+      tests: ["unique(payment_id)", "not_null(payment_id)"]
+    },
+    customers: {
+      file: "models/marts/customers.sql",
+      about: "The business-facing table: one row per customer with first and last order dates, number of orders and lifetime value. It refs all three staging models, so it waits for all of them.",
+      code: "with customers as (\n    select * from {{ ref('stg_customers') }}\n),\n\norders as (\n    select * from {{ ref('stg_orders') }}\n),\n\npayments as (\n    select * from {{ ref('stg_payments') }}\n),\n\norder_totals as (\n    select order_id, sum(amount) as order_amount\n    from payments\n    group by order_id\n),\n\ncustomer_orders as (\n    select\n        orders.customer_id,\n        min(orders.order_date)         as first_order_date,\n        max(orders.order_date)         as most_recent_order_date,\n        count(*)                       as number_of_orders,\n        sum(order_totals.order_amount) as lifetime_value\n    from orders\n    left join order_totals using (order_id)\n    group by orders.customer_id\n)\n\nselect\n    customers.customer_id,\n    customers.first_name,\n    customers.last_name,\n    customer_orders.first_order_date,\n    customer_orders.most_recent_order_date,\n    coalesce(customer_orders.number_of_orders, 0) as number_of_orders,\n    coalesce(customer_orders.lifetime_value, 0)   as lifetime_value\nfrom customers\nleft join customer_orders using (customer_id)",
+      tests: ["unique(customer_id)", "not_null(customer_id)"]
+    }
+  };
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.getElementById("dag");
+  const el = (tag, attrs, parent) => {
+    const e = document.createElementNS(svgNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+
+  [["Seeds", COL.seed], ["Staging", COL.stg], ["Marts", COL.mart]].forEach(([t, x]) => {
+    el("text", { x: x + 2, y: 22, class: "col-label" }, svg).textContent = t;
+  });
+
+  const edgeEls = EDGES.map(([a, b]) => {
+    const s = N[a], t = N[b];
+    const x1 = s.x + W, y1 = s.y + H / 2, x2 = t.x, y2 = t.y + H / 2, mx = (x1 + x2) / 2;
+    const p = el("path", { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 6},${y2}`, class: "edge" }, svg);
+    return { a, b, p };
+  });
+  const arrowFor = () => {};
+
+  const nodeEls = {};
+  Object.keys(N).forEach(id => {
+    const n = N[id], info = INFO[id];
+    const g = el("g", { class: `node ${n.kind}`, transform: `translate(${n.x},${n.y})`, tabindex: "0", role: "button", "aria-label": `${id}, ${KIND[n.kind].label}` }, svg);
+    el("rect", { class: "box", width: W, height: H, rx: 8 }, g);
+    el("text", { class: "name", x: 12, y: 23 }, g).textContent = id;
+    const sub = n.kind === "seed" ? `${info.rows} rows` : KIND[n.kind].mat;
+    el("text", { class: "sub", x: 12, y: 42 }, g).textContent = sub;
+    if (info.tests.length) {
+      el("text", { class: "badge tests", x: W - 12, y: 42, "text-anchor": "end" }, g).textContent = `${info.tests.length} tests`;
+    }
+    el("text", { class: "state", x: W - 12, y: 23, "text-anchor": "end" }, g).textContent = "✓";
+    g.addEventListener("click", () => select(id));
+    g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(id); } });
+    nodeEls[id] = g;
+  });
+
+  const upstream = id => EDGES.filter(e => e[1] === id).map(e => e[0]);
+  const downstream = id => EDGES.filter(e => e[0] === id).map(e => e[1]);
+  const lineage = id => {
+    const set = new Set([id]);
+    const walk = (x, f) => f(x).forEach(y => { if (!set.has(y)) { set.add(y); walk(y, f); } });
+    walk(id, upstream); walk(id, downstream);
+    return set;
+  };
+
+  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const hlSource = s => esc(s).replace(/\{\{ ref\('([a-z_]+)'\) \}\}/g, `<span class="jinja">{{ ref('$1') }}</span>`);
+  const hlCompiled = s => esc(s).replace(/\{\{ ref\('([a-z_]+)'\) \}\}/g, (_, name) => `<span class="resolved">${esc(fq(name))}</span>`);
+
+  const panel = document.getElementById("panel");
+  let current = null, view = "source";
+
+  function renderPanel(id) {
+    const n = N[id], info = INFO[id], k = KIND[n.kind];
+    const ups = upstream(id), downs = downstream(id);
+    const isSeed = n.kind === "seed";
+    const codeHtml = isSeed ? esc(info.code) : (view === "compiled" ? hlCompiled(info.code) : hlSource(info.code));
+    panel.innerHTML = `
+      <div class="panel-head">
+        <div class="chips"><span class="chip k-${n.kind}">${k.label}</span><span class="chip">${k.mat}</span></div>
+        <h3>${id}</h3>
+      </div>
+      <p>${esc(info.about)}</p>
+      <dl class="kv">
+        <dt>File</dt><dd><code>${info.file}</code></dd>
+        <dt>Built as</dt><dd><code>${esc(fq(id))}</code></dd>
+        <dt>Depends on</dt><dd>${ups.length ? ups.map(u => `<code>${u}</code>`).join(", ") : "nothing"}</dd>
+        <dt>Used by</dt><dd>${downs.length ? downs.map(u => `<code>${u}</code>`).join(", ") : "nothing yet"}</dd>
+      </dl>
+      ${isSeed ? `<div class="hint">CSV contents</div>` : `
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" id="tab-source" aria-selected="${view === "source"}" data-v="source">Source (what you write)</button>
+        <button class="tab" role="tab" id="tab-compiled" aria-selected="${view === "compiled"}" data-v="compiled">Compiled (what BigQuery runs)</button>
+      </div>`}
+      <pre class="code">${codeHtml}</pre>
+      ${isSeed ? "" : `<div class="hint">${view === "source"
+        ? "Orange is Jinja: dbt fills it in before sending the SQL to the database. Switch tabs to see the result."
+        : "Each ref() became project.dataset.table for the current target. PROJECT_ID is filled in from $GCP_PROJECT_ID. On DuckDB the same model compiles to \"learn_dbt\".\"main\".\"table\"."}</div>`}
+      ${info.tests.length ? `<div><div class="hint" style="margin-bottom:4px">Tests (defined in the YAML next to the model)</div><ul class="tests-list">${info.tests.map(t => `<li><code>${esc(t)}</code></li>`).join("")}</ul></div>` : ""}
+    `;
+    panel.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { view = b.dataset.v; renderPanel(id); }));
+  }
+
+  function select(id) {
+    current = id;
+    const keep = lineage(id);
+    Object.entries(nodeEls).forEach(([k, g]) => {
+      g.classList.toggle("selected", k === id);
+      g.classList.toggle("dim", !keep.has(k));
+    });
+    edgeEls.forEach(({ a, b, p }) => {
+      const on = keep.has(a) && keep.has(b);
+      p.classList.toggle("active", on);
+      p.classList.toggle("dim", !on);
+    });
+    renderPanel(id);
+    document.getElementById("status").textContent = `Highlighted: ${id} and everything upstream and downstream of it.`;
+  }
+
+  // Build playback
+  const WAVES = [
+    { nodes: ["raw_customers", "raw_orders", "raw_payments"], msg: "Wave 1: three BigQuery load jobs upload the CSVs in parallel (no dependencies)" },
+    { nodes: ["stg_customers", "stg_orders", "stg_payments"], msg: "Wave 2: create or replace view × 3 in dataset learn_dbt" },
+    { tests: ["stg_customers", "stg_orders", "stg_payments"], msg: "Wave 3: running 9 tests on staging. All pass" },
+    { nodes: ["customers"], msg: "Wave 4: create or replace table customers (508 bytes processed)" },
+    { tests: ["customers"], msg: "Wave 5: 2 tests on customers. Done in about 17 s. PASS=18 WARN=0 ERROR=0 SKIP=0" }
+  ];
+  const playBtn = document.getElementById("play");
+  const status = document.getElementById("status");
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const wait = ms => new Promise(r => setTimeout(r, reduce ? Math.min(ms, 250) : ms));
+
+  playBtn.addEventListener("click", async () => {
+    playBtn.disabled = true;
+    Object.values(nodeEls).forEach(g => g.classList.remove("done", "tested", "running", "dim", "selected"));
+    edgeEls.forEach(({ p }) => p.classList.remove("active", "dim"));
+    for (const w of WAVES) {
+      status.textContent = w.msg;
+      if (w.nodes) {
+        w.nodes.forEach(id => nodeEls[id].classList.add("running"));
+        await wait(1100);
+        w.nodes.forEach(id => {
+          nodeEls[id].classList.remove("running"); nodeEls[id].classList.add("done");
+          edgeEls.filter(e => e.a === id).forEach(e => e.p.classList.add("active"));
+        });
+      } else {
+        await wait(900);
+        w.tests.forEach(id => nodeEls[id].classList.add("tested"));
+      }
+      await wait(350);
+    }
+    playBtn.textContent = "Replay dbt build";
+    playBtn.disabled = false;
+  });
+
+  select("customers");
+  status.textContent = "Click a node to inspect it, or press Play dbt build.";
+})();
+</script>
+
+</body></html>
